@@ -13,17 +13,37 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Extract Source ZIP
+        shell: bash
+        run: |
+          if [ ! -f settings.gradle ]; then
+            ZIP=$(find . -maxdepth 2 -type f -name 'ScoreSurvival*.zip' -print -quit)
+            if [ -z "$ZIP" ]; then
+              echo "Source ZIP not found"
+              exit 1
+            fi
+            mkdir -p extracted
+            unzip -o "$ZIP" -d extracted
+          fi
+
+      - name: Find Gradle Project
+        id: project
+        shell: bash
+        run: |
+          FILE=$(find "$GITHUB_WORKSPACE" -type f -name settings.gradle -print -quit)
+          if [ -z "$FILE" ]; then
+            echo "Gradle project not found"
+            exit 1
+          fi
+          PROJECT=$(dirname "$FILE")
+          echo "dir=$PROJECT" >> "$GITHUB_OUTPUT"
+          echo "Project: $PROJECT"
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Check Android SDK
-        run: |
-          echo "$ANDROID_HOME"
-          ls "$ANDROID_HOME/platforms"
-          ls "$ANDROID_HOME/build-tools"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -31,10 +51,13 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: |
+          gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ScoreSurvival-v2.2-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
