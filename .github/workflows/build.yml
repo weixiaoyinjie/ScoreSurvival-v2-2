@@ -3,41 +3,29 @@ name: Build Score Survival APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Extract Source ZIP
-        shell: bash
         run: |
           if [ ! -f settings.gradle ]; then
-            ZIP=$(find . -maxdepth 2 -type f -name 'ScoreSurvival*.zip' -print -quit)
-            if [ -z "$ZIP" ]; then
-              echo "Source ZIP not found"
-              exit 1
-            fi
             mkdir -p extracted
-            unzip -o "$ZIP" -d extracted
+            unzip -o ScoreSurvival_v2_2_TopSafe_OneUpload.zip -d extracted
           fi
 
       - name: Find Gradle Project
         id: project
-        shell: bash
         run: |
-          FILE=$(find "$GITHUB_WORKSPACE" -type f -name settings.gradle -print -quit)
-          if [ -z "$FILE" ]; then
-            echo "Gradle project not found"
-            exit 1
-          fi
-          PROJECT=$(dirname "$FILE")
-          echo "dir=$PROJECT" >> "$GITHUB_OUTPUT"
-          echo "Project: $PROJECT"
+          FILE=$(find "$GITHUB_WORKSPACE" -name settings.gradle -print -quit)
+          test -n "$FILE"
+          echo "dir=$(dirname "$FILE")" >> "$GITHUB_OUTPUT"
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -52,8 +40,27 @@ jobs:
 
       - name: Build APK
         working-directory: ${{ steps.project.outputs.dir }}
+        shell: bash
         run: |
-          gradle :app:assembleDebug --no-daemon --stacktrace
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt"
+
+            if gradle :app:assembleDebug \
+              --no-daemon \
+              --console=plain \
+              -Dorg.gradle.internal.http.connectionTimeout=120000 \
+              -Dorg.gradle.internal.http.socketTimeout=120000 \
+              2>&1 | tee build.log; then
+              exit 0
+            fi
+
+            if ! grep -Eiq 'timed out|connection reset|status code 50[0234]|status code 429|temporary failure' build.log; then
+              exit 1
+            fi
+
+            sleep 20
+          done
+          exit 1
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -61,3 +68,10 @@ jobs:
           name: ScoreSurvival-v2.2-APK
           path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Upload Error Log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Build-Error-Log
+          path: ${{ steps.project.outputs.dir }}/build.log
